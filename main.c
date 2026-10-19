@@ -13,21 +13,76 @@
 // 10    Cor 2: #306230  VVV
 // 11    Cor 3: #0F380F
 //   mais escura
+
+
 void set_interrupt(int bit, bool true_or_false);
 
 typedef struct MBC1{
     bool is_bigger_then_512KB;
     bool ram_bank_on_bool;
-    uint8_t ROM_bank_low_bits;
-    uint8_t ROM_or_RAM_bank_high_bits;
     bool banking_1_on;
 
+    uint8_t ROM_bank_low_bits;
+    uint8_t ROM_or_RAM_bank_high_bits;
     uint8_t cart_RAM[4][0x2000];
     uint8_t Ram_bank_Enable_arr[0x2000];                // 0x0000 - 0x1FFF             write only
     uint8_t ROM_bank_low_bits_arr[0x2000];              // 0x2000 - 0x3FFF             write only
     uint8_t ROM_or_RAM_bank_high_bits_arr[0x2000];      // 0x4000 - 0x5FFF             write only | or Upper Bits of ROM Bank Number (Write Only)
     uint8_t Banking_mode_select_arr[0x2000];            // 0x6000 - 0x7FFF             write only
 } MBC1;
+
+typedef struct MBC3{
+    bool ram_bank_on_bool;
+    bool timer_enabled_access_cpu;
+    bool timer_enabled_register;
+    bool is_timer_halted;
+    uint8_t last_latched_val;
+    bool is_latched;
+    /*
+        0x00 -> Ram_bank 01
+        0x01 -> Ram_bank 02
+        0x02 -> Ram_bank 03
+        0x03 -> Ram_bank 04
+        0x08 -> RTC segundos
+        0x09 -> RTC minutos
+        0x0A -> RTC horas
+        0x0B -> RTC dias low
+        0x0C -> RTC dias high / halt / carry
+    */
+    uint8_t Register_selected;
+    uint16_t RTC_Seconds;
+    uint16_t RTC_Minutes;
+    uint16_t RTC_Hour;
+    uint16_t RTC_Days;
+    uint16_t RTC_Register;
+
+    bool RTC_Days_bit9;
+    bool RTC_carry;
+
+    uint16_t RTC_Seconds_latch;
+    uint16_t RTC_Minutes_latch;
+    uint16_t RTC_Hour_latch;
+    uint16_t RTC_Days_latch;
+    bool RTC_Days_latch_bit9;
+    /*
+        0x00 -> RAM bank 0
+        0x01 -> RAM bank 1
+        0x02 -> RAM bank 2
+        0x03 -> RAM bank 3
+    */
+    uint8_t RAM_bank_val; // ate
+
+    uint8_t curr_ram_bank_index;
+
+    uint8_t rom_bank_curr;
+
+    uint8_t cart_RAM[4][0x2000];
+    uint8_t Ram_bank_Enable_arr[0x2000];                // 0x0000 - 0x1FFF             write only
+    uint8_t ROM_bank[0x2000];              // 0x2000 - 0x3FFF             write only
+    uint8_t RAM_banking_or_RTC_register_select[0x2000];      // 0x4000 - 0x5FFF             write only | or Upper Bits of ROM Bank Number (Write Only)
+    uint8_t Banking_mode_select_arr[0x2000];            // 0x6000 - 0x7FFF             write only
+    uint64_t date_time;
+} MBC3;
 
 typedef struct MBC5{
     bool ram_bank_on_bool;
@@ -49,16 +104,11 @@ typedef struct MBC5{
 //     uint8_t
 // } MBC2;
 //
-// typedef struct MBC5{
-//     uint8_t
-// } MBC3;
-//
-// typedef struct MBC5{
-//     uint8_t
-// } MBC5;
+
 
 typedef struct MBC_Root{
     MBC1 MBC1;
+    MBC3 MBC3;
     MBC5 MBC5;
 }MBC_Root;
 typedef struct Memory {
@@ -207,6 +257,8 @@ GB_Memory memory;
 SDL_Window *screen = NULL;
 SDL_Surface *screenSurface = NULL;
 SDL_Renderer *renderer = NULL;
+
+time_t *old_time = NULL, *new_time = NULL;
 
 // ------------------ begin debug -----------
 bool cond_first_run = true;
@@ -643,12 +695,12 @@ TestProgram tests_extra[] = {
     // reconstrói o valor de 16 bits certinho depois do wraparound.
 
 };
+
 // ------------------ end debug   -----------
 uint16_t extract_address(uint8_t upper_byte, uint8_t lower_byte) {
     uint16_t address = ((uint16_t)(upper_byte << 8) | (lower_byte));
     return address;
 }
-
 
 void load_memory(TestProgram program) {
     // TODO(DEBUG): revisar cond_first_run; do jeito atual ele nunca passa para false na primeira carga.
@@ -663,9 +715,11 @@ void load_memory(TestProgram program) {
     memory.game_rom_lenght = program.size;
 }
 //______________________________________
+
 uint8_t read_noMBC(uint16_t endereco) {
     return memory.game_rom[endereco];
 }
+
 void MBC1_bus_write(uint16_t address, uint8_t value) {
     uint8_t valor_processado;
     if (address <= 0x1FFF) {
@@ -716,7 +770,101 @@ uint8_t MBC1_bus_read(uint16_t address) {
         if (!memory.MBC_register.MBC1.is_bigger_then_512KB) {
             return memory.MBC_register.MBC1.cart_RAM[memory.MBC_register.MBC1.ROM_or_RAM_bank_high_bits][address-0xA000];
         }
-        return memory.MBC_register.MBC1.cart_RAM[0][address -0xA000];
+        return memory.MBC_register.MBC1.cart_RAM[0][address - 0xA000];
+    }
+    return 0;
+}
+
+void MBC3_bus_write(uint16_t address, uint8_t value) {
+    uint8_t valor_processado;
+    if (address <= 0x1FFF) {
+        memory.MBC_register.MBC3.Ram_bank_Enable_arr[address] = value;
+        memory.MBC_register.MBC3.ram_bank_on_bool = ((value & 0b00001111) == 0xA) ? true : false;
+        memory.MBC_register.MBC3.timer_enabled_access_cpu = ((value & 0b00001111) == 0xA) ? true : false;
+    }
+    else if (address >= 0x2000 && address <= 0x3FFF) {
+        memory.MBC_register.MBC3.ROM_bank[address-0x2000] = value;
+        memory.MBC_register.MBC3.rom_bank_curr = (value == 0)? 1 : value;
+    }
+    else if (address >= 0x4000 && address <= 0x5FFF) {
+        memory.MBC_register.MBC3.RAM_banking_or_RTC_register_select[address - 0x4000] = value;
+        memory.MBC_register.MBC3.Register_selected = value;
+    }
+    else if (address >= 0x6000 && address <= 0x7FFF && memory.MBC_register.MBC3.ram_bank_on_bool) {
+        if (memory.MBC_register.MBC3.last_latched_val == 0 && value == 0x1) {
+            memory.MBC_register.MBC3.is_latched = !memory.MBC_register.MBC3.is_latched;
+            memory.MBC_register.MBC3.RTC_Register = (memory.MBC_register.MBC3.is_latched)? memory.MBC_register.MBC3.RTC_Register | (0x01000000) : memory.MBC_register.MBC3.RTC_Register & (0x10111111);
+        }
+    }
+    if (address >= 0xA000 && address <= 0xBFFF) {
+        // memory.MBC_register.MBC3.ram_bank_on_bool
+        if (memory.MBC_register.MBC3.ram_bank_on_bool && memory.MBC_register.MBC3.timer_enabled_access_cpu) {
+            switch (memory.MBC_register.MBC3.Register_selected) {
+                case 0x0:case 0x4:
+                    memory.MBC_register.MBC3.cart_RAM[0][address-0xA000] = value;
+                    break;
+                case 0x1:case 0x5:
+                    memory.MBC_register.MBC3.cart_RAM[1][address-0xA000] = value;
+                    break;
+                case 0x2:case 0x6:
+                    memory.MBC_register.MBC3.cart_RAM[2][address-0xA000] = value;
+                    break;
+                case 0x3:case 0x7:
+                    memory.MBC_register.MBC3.cart_RAM[3][address-0xA000] = value;
+                    break;
+                case 0x8:
+                    memory.MBC_register.MBC3.RTC_Seconds_latch = value;
+                    break;
+                case 0x9:
+                    memory.MBC_register.MBC3.RTC_Minutes_latch = value;
+                    break;
+                case 0xA:
+                    memory.MBC_register.MBC3.RTC_Hour_latch = value;
+                    break;
+                case 0xB:
+                    memory.MBC_register.MBC3.RTC_Days_latch = value;
+                    break;
+                case 0xC:
+                    memory.MBC_register.MBC3.RTC_Register = value;
+                    break;
+            }
+        }
+    }
+}
+
+uint8_t MBC3_bus_read(uint16_t address) {
+    uint8_t valor_processado;
+    if (address <= 0x3FFF) {
+        return memory.game_rom[address];
+    }
+    if (address >= 0x4000 && address <= 0x7FFF) {
+        uint32_t true_address = ((memory.MBC_register.MBC3.rom_bank_curr * 0x4000) + (address - 0x4000));
+        return memory.game_rom[true_address];
+    }
+    if (address >= 0xA000 && address <= 0xBFFF) {
+        // memory.MBC_register.MBC3.ram_bank_on_bool
+        if (memory.MBC_register.MBC3.ram_bank_on_bool && memory.MBC_register.MBC3.timer_enabled_access_cpu) {
+            switch (memory.MBC_register.MBC3.Register_selected) {
+                case 0x0:case 0x4:
+                    return memory.MBC_register.MBC3.cart_RAM[0][address-0xA000];
+                case 0x1:case 0x5:
+                    return memory.MBC_register.MBC3.cart_RAM[1][address-0xA000];
+                case 0x2:case 0x6:
+                    return memory.MBC_register.MBC3.cart_RAM[2][address-0xA000];
+                case 0x3:case 0x7:
+                    return memory.MBC_register.MBC3.cart_RAM[3][address-0xA000];
+                case 0x8:
+                    return memory.MBC_register.MBC3.RTC_Seconds_latch;
+                case 0x9:
+                    return memory.MBC_register.MBC3.RTC_Minutes_latch;
+                case 0xA:
+                    return memory.MBC_register.MBC3.RTC_Hour_latch;
+                case 0xB:
+                    return memory.MBC_register.MBC3.RTC_Days_latch;
+                case 0xC:
+                    return memory.MBC_register.MBC3.RTC_Register;
+            }
+        }
     }
     return 0;
 }
@@ -756,15 +904,12 @@ uint8_t MBC5_bus_read(uint16_t address) {
         return memory.game_rom[true_address];
     }
     if (address >= 0xA000 && address <= 0xBFFF && memory.MBC_register.MBC5.ram_bank_on_bool) {
-        return memory.MBC_register.MBC5.cart_RAM[memory.MBC_register.MBC5.curr_ram_bank_index][address -0xA000];
+        return memory.MBC_register.MBC5.cart_RAM[memory.MBC_register.MBC5.curr_ram_bank_index][address - 0xA000];
     }
     return 0;
 }
 
 uint8_t read_MBC2(uint16_t endereco) {
-    return memory.game_rom[(memory.MBC_curr_bank * 0x4000) + endereco - 0x4000];
-}
-uint8_t read_MBC3(uint16_t endereco) {
     return memory.game_rom[(memory.MBC_curr_bank * 0x4000) + endereco - 0x4000];
 }
 
@@ -777,7 +922,7 @@ uint8_t read_from_memory_8bit(uint16_t address) {
             case 0x00: return memory.game_rom[address];
             case 0x01: return MBC1_bus_read(address); break;//TODO: implementar tipo MBC com variaveis
             case 0x02: break;
-            case 0x03: break;
+            case 0x03: return MBC3_bus_read(address); break;
             case 0x05: return MBC5_bus_read(address); break;
         }
     }
@@ -786,7 +931,7 @@ uint8_t read_from_memory_8bit(uint16_t address) {
             case 0x00: return memory.game_rom[address];
             case 0x01: return MBC1_bus_read(address); break;
             case 0x02: break;
-            case 0x03: break;
+            case 0x03: return MBC3_bus_read(address); break;
             case 0x05: return MBC5_bus_read(address); break;
         }
     }
@@ -796,7 +941,7 @@ uint8_t read_from_memory_8bit(uint16_t address) {
             case 0x00: return memory.cartRAM[address - 0xA000];
             case 0x01: return MBC1_bus_read(address); break;//TODO: implementar tipo MBC com variaveis
             case 0x02: break;
-            case 0x03: break;
+            case 0x03: return MBC3_bus_read(address); break;
             case 0x05: return MBC5_bus_read(address); break;
         }
     if (address >= 0xC000 && 0xDFFF >= address) return memory.WRAM[address - 0xC000];
@@ -845,7 +990,7 @@ void write_into_memory_8bit(uint16_t address, uint8_t variable) {
             //case 0x00: memory.game_rom[address] = variable;
             case 0x01: MBC1_bus_write(address, variable); break;//TODO: implementar tipo MBC com variaveis
             case 0x02: break;
-            case 0x03: break;
+            case 0x03: MBC3_bus_write(address, variable);break;
             case 0x05: MBC5_bus_write(address, variable); break;
         }
     }
@@ -854,7 +999,7 @@ void write_into_memory_8bit(uint16_t address, uint8_t variable) {
             //case 0x00: memory.game_rom[address] = variable;
             case 0x01: MBC1_bus_write(address, variable); break;
             case 0x02: break;
-            case 0x03: break;
+            case 0x03: MBC3_bus_write(address, variable); break;
             case 0x05: MBC5_bus_write(address, variable); break;
         }
     }
@@ -871,7 +1016,7 @@ void write_into_memory_8bit(uint16_t address, uint8_t variable) {
             case 0x00: memory.cartRAM[address - 0xA000] = variable; break;
             case 0x01: MBC1_bus_write(address, variable); break;//TODO: implementar tipo MBC com variaveis
             case 0x02: break;
-            case 0x03: break;
+            case 0x03: MBC3_bus_write(address, variable); break;
             case 0x05: MBC5_bus_write(address, variable); break;
         }
     }
@@ -926,32 +1071,80 @@ void write_into_memory_8bit_DMA(uint16_t address, uint8_t variable) {
 
 void load_game_save_on_start() {
     char buffer[4096];
+    printf("teste\n");
+    snprintf(buffer, 4096, "%s.cartram", cpu.game_file);
+    FILE* cart_rom_file = fopen(buffer, "rb");
     switch (memory.MBC_type) {
         case 1:
-            snprintf(buffer, 4096, "%s.cartram", cpu.game_file);
-            FILE* cart_rom_file = fopen(buffer, "rb");
             if (cart_rom_file == NULL) return;
             for (int i = 0; i<4; i++) {
-                for (int j = 0; j<0x2000;j++) {
-                    memory.MBC_register.MBC1.cart_RAM[i][j] = (uint8_t)fgetc(cart_rom_file);
-                }
+                fread(memory.MBC_register.MBC1.cart_RAM[i], sizeof(uint8_t), 0x2000, cart_rom_file);
             }
             fclose(cart_rom_file);
+            break;
+        case 3:
+            if (cart_rom_file == NULL){
+                *old_time = time(NULL);
+                return;
+            }
+            for (int i = 0; i<4; i++) {
+                fread(memory.MBC_register.MBC3.cart_RAM[i], sizeof(uint8_t), 0x2000, cart_rom_file);
+            }
+            printf("test2\n");
+            uint16_t RTC[5];
+            fread(RTC, sizeof(uint16_t), 5, cart_rom_file);
+            memory.MBC_register.MBC3.RTC_Seconds = RTC[0];
+            memory.MBC_register.MBC3.RTC_Minutes = RTC[1];
+            memory.MBC_register.MBC3.RTC_Hour = RTC[2];
+            memory.MBC_register.MBC3.RTC_Days = RTC[3];
+            memory.MBC_register.MBC3.RTC_Days_bit9 = RTC[4];
+
+            memory.MBC_register.MBC3.RTC_Seconds_latch = memory.MBC_register.MBC3.RTC_Seconds;
+            memory.MBC_register.MBC3.RTC_Minutes_latch = memory.MBC_register.MBC3.RTC_Minutes;
+            memory.MBC_register.MBC3.RTC_Hour_latch = memory.MBC_register.MBC3.RTC_Hour;
+            memory.MBC_register.MBC3.RTC_Days_latch = memory.MBC_register.MBC3.RTC_Days;
+            memory.MBC_register.MBC3.RTC_Days_latch_bit9 = memory.MBC_register.MBC3.RTC_Days_bit9;
+            fread(old_time, sizeof(time_t), 1, cart_rom_file);
+            fclose(cart_rom_file);
+            break;
+        case 5:
+            if (cart_rom_file == NULL) return;
+            for (int i = 0; i<16; i++) {
+                fread(memory.MBC_register.MBC5.cart_RAM[i], sizeof(uint8_t), 0x2000, cart_rom_file);
+            }
+            fclose(cart_rom_file);
+            break;
     }
 }
 
 void persist_save_game_on_exit() {
     char buffer[4096];
+    snprintf(buffer, 4096, "%s.cartram", cpu.game_file);
+    FILE* cart_rom_file = fopen(buffer, "wb");
     switch (memory.MBC_type) {
         case 1:
-            snprintf(buffer, 4096, "%s.cartram", cpu.game_file);
-            FILE* cart_rom_file = fopen(buffer, "wb");
             for (int i = 0; i<4; i++) {
-                for (int j = 0; j<0x2000;j++) {
-                    fputc(memory.MBC_register.MBC1.cart_RAM[i][j],cart_rom_file);
-                }
+                fwrite(memory.MBC_register.MBC1.cart_RAM[i],sizeof(uint8_t), 0x2000, cart_rom_file);
             }
             fclose(cart_rom_file);
+            break;
+//53
+        case 3:
+            for (int i = 0; i<4; i++) {
+                fwrite(memory.MBC_register.MBC3.cart_RAM[i], sizeof(uint8_t),0x2000, cart_rom_file);
+            }
+            uint16_t RTC[5] = {memory.MBC_register.MBC3.RTC_Seconds, memory.MBC_register.MBC3.RTC_Minutes, memory.MBC_register.MBC3.RTC_Hour, memory.MBC_register.MBC3.RTC_Days, memory.MBC_register.MBC3.RTC_Days_bit9};
+            fwrite(RTC, sizeof(uint16_t), 5, cart_rom_file);
+            fwrite(new_time, sizeof(time_t), 1, cart_rom_file);
+            fclose(cart_rom_file);
+            break;
+
+        case 5:
+            for (int i = 0; i<16; i++) {
+                fwrite(memory.MBC_register.MBC5.cart_RAM[i], sizeof(uint8_t),0x2000, cart_rom_file);
+            }
+            fclose(cart_rom_file);
+            break;
     }
 }
 /*
@@ -1074,7 +1267,6 @@ BITS   0b0 0 0 0 0 0 0 0
 bool get_STAT_mode(int bit) {
     // TODO(PPU): adicionar retorno padrão para bits inválidos e evitar comportamento indefinido.
     switch (bit) {
-
         case 3: return (read_from_memory_8bit(REG_STAT) & 0b00001000)? true : false;
         case 4: return (read_from_memory_8bit(REG_STAT) & 0b00010000)? true : false;
         case 5: return (read_from_memory_8bit(REG_STAT) & 0b00100000)? true : false;
@@ -1213,7 +1405,6 @@ void start_game(char* game_address) {
     memory.game_rom = malloc(sizeof(uint8_t) * memory.game_rom_lenght);
     fread(memory.game_rom, sizeof(uint8_t), memory.game_rom_lenght-1, fl);
     memory.MBC_type = memory.game_rom[0x0147];
-    memory.MBC_register.MBC1.ROM_bank_low_bits = 1;
     printf("0x%04x\n",memory.MBC_type);
     switch (memory.MBC_type) {
         case 1:
@@ -1230,6 +1421,16 @@ void start_game(char* game_address) {
                 memory.MBC_register.MBC1.is_bigger_then_512KB = false;
             }
             break;
+        case 0x0F:
+        case 0x10:
+        case 0x11:
+        case 0x12:
+        case 0x13:
+            memory.MBC_type = 3;
+            memory.MBC_register.MBC3.timer_enabled_access_cpu = true;
+            memory.MBC_register.MBC3.rom_bank_curr = 1;
+            break;
+
         case 0x19:
         case 0x1A:
         case 0x1B:
@@ -2855,7 +3056,7 @@ void render_sprites_in_line() {
     uint8_t color, high_bit, low_bit, shade;
     bool *pixel_in_X_axis_claimed = NULL;
     pixel_in_X_axis_claimed = malloc(sizeof(bool) * 160);
-    for (int i = 0; i < 160; i++) pixel_in_X_axis_claimed[i] = false;
+    memset(pixel_in_X_axis_claimed, false, sizeof(bool) * 160);
     for (int i = 0; i < ppu.sprite_count; i++) {
         pode_desenhar = false;
         prioridade_BG = (ppu.sprite_bank[i].attributes & 0b10000000);
@@ -3079,7 +3280,7 @@ void ppu_cycles_Verify() {
             else {
                 if (contador_emulation_delay_save > 120) {
                     contador_quit_game = 0;
-                    printf("Auto save from cartram...\n");
+                    //printf("Auto save from cartram...\n");
                     persist_save_game_on_exit();
                     contador_emulation_delay_save = 0;
                 }
@@ -3170,6 +3371,9 @@ void DMA_transfer_Verify(uint8_t ciclos) {
 }
 
 int main(int argc, char*argv[]) {
+    printf("\n\nC-GBoy  Copyright (C) 2026  Lucca Guimarães\nThis program comes with ABSOLUTELY NO WARRANTY, for details check the main repository.\nThis is free software, and you are welcome to redistribute it under certain conditions, again, check the main repository for more information.\n\n");
+    old_time = malloc(sizeof(time_t));
+    new_time = malloc(sizeof(time_t));
     if (SDL_Init(SDL_INIT_EVERYTHING)!=0) {
         perror("SDL nao inicializou");
         SDL_Quit();
@@ -3243,15 +3447,55 @@ int main(int argc, char*argv[]) {
     else {
         printf("\n\n[> Current ROM: %15s <]\n",path_rom);
         bool cond_go = true;
-        //int cond = 0;
-        //long int count = 0;
-        //int count_ppu = 0;
-        //memory.IO[0] = 0b00001111;
         static uint8_t old_state = 0xFF;
-        static uint8_t old_timer = 0xFF;
+        uint16_t diff;
         SDL_Event event;
         //write_into_memory_8bit(0xFF00, 0b00101111);
+        bool cond_up_day_overflow = false;
         while (1) {
+
+            if (memory.MBC_type == 3 && (memory.MBC_register.MBC3.RTC_Register & 0b01000000) == 0) {
+                *new_time = time(NULL);
+                diff = *new_time - *old_time;
+                *old_time = *new_time;
+                if (diff) {
+                    memory.MBC_register.MBC3.RTC_Seconds += diff;
+                    while(memory.MBC_register.MBC3.RTC_Seconds>=60) {
+                        memory.MBC_register.MBC3.RTC_Minutes += 1;
+                        memory.MBC_register.MBC3.RTC_Seconds /=60;
+                    }
+                    while(memory.MBC_register.MBC3.RTC_Minutes>=60) {
+                        memory.MBC_register.MBC3.RTC_Hour += 1;
+                        memory.MBC_register.MBC3.RTC_Minutes /=60;
+                    }
+                    while(memory.MBC_register.MBC3.RTC_Hour>=24) {
+                        if (memory.MBC_register.MBC3.RTC_Days_bit9 && memory.MBC_register.MBC3.RTC_Days == 0xFF)
+                            cond_up_day_overflow = true;
+                        else
+                            memory.MBC_register.MBC3.RTC_Days += 1;
+                        memory.MBC_register.MBC3.RTC_Hour /=24;
+                    }
+                    if (memory.MBC_register.MBC3.RTC_Days==0xFF && !memory.MBC_register.MBC3.RTC_Days_bit9) {
+                        memory.MBC_register.MBC3.RTC_Days_bit9 = true;
+                        memory.MBC_register.MBC3.RTC_Register|=0b00000001;
+                        memory.MBC_register.MBC3.RTC_Days = 0;
+                    }
+                    if(cond_up_day_overflow) {
+                        memory.MBC_register.MBC3.RTC_Days = 0;
+                        memory.MBC_register.MBC3.RTC_Days_bit9=false;
+                        memory.MBC_register.MBC3.RTC_Register &= 0b11111110;
+                        memory.MBC_register.MBC3.RTC_Register |= 0b10000000;
+                    }
+                }
+                if (!memory.MBC_register.MBC3.is_latched) {
+                    memory.MBC_register.MBC3.RTC_Seconds_latch   = memory.MBC_register.MBC3.RTC_Seconds;
+                    memory.MBC_register.MBC3.RTC_Minutes_latch   = memory.MBC_register.MBC3.RTC_Minutes;
+                    memory.MBC_register.MBC3.RTC_Hour_latch      = memory.MBC_register.MBC3.RTC_Hour;
+                    memory.MBC_register.MBC3.RTC_Days_latch      = memory.MBC_register.MBC3.RTC_Days;
+                    memory.MBC_register.MBC3.RTC_Days_latch_bit9 = memory.MBC_register.MBC3.RTC_Days_bit9;
+                }
+                //printf("%d:%d:%d | dias %d\n",memory.MBC_register.MBC3.RTC_Hour_latch,memory.MBC_register.MBC3.RTC_Minutes_latch,memory.MBC_register.MBC3.RTC_Seconds_latch,memory.MBC_register.MBC3.RTC_Days_latch );
+            }
             if (vblank_start_joypad) {
                 vblank_start_joypad = false;
                 //printf("FFCC = %02X\n", read_from_memory_8bit(0xFFCC));
@@ -3264,6 +3508,7 @@ int main(int argc, char*argv[]) {
                         SDL_DestroyWindow(screen);
                         SDL_Quit();
                         exit(0);
+                        // 4:55
                     }
                     if (event.type == SDL_KEYUP) {
                         switch (event.key.keysym.sym) {
@@ -3417,7 +3662,10 @@ int main(int argc, char*argv[]) {
                 }
                 check_cycle_counter();
                 ppu_cycles_Verify();
-                if (cpu.IME) cpu.is_halted = check_if_is_interrupted(true);
+
+                if (cpu.IME && check_if_is_interrupted(true)) {
+                    check_if_is_interrupted(false);
+                }
                 if (cpu.enable_interrupt) {cpu.IME = true; cpu.enable_interrupt = false;}
             }
         }
