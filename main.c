@@ -783,17 +783,17 @@ void MBC3_bus_write(uint16_t address, uint8_t value) {
         memory.MBC_register.MBC3.timer_enabled_access_cpu = ((value & 0b00001111) == 0xA) ? true : false;
     }
     else if (address >= 0x2000 && address <= 0x3FFF) {
-        memory.MBC_register.MBC3.ROM_bank[address-0x2000] = value;
-        memory.MBC_register.MBC3.rom_bank_curr = (value == 0)? 1 : value;
+        memory.MBC_register.MBC3.ROM_bank[address - 0x2000] = value;
+        memory.MBC_register.MBC3.rom_bank_curr = (value == 0)? 1 : value & 0b01111111;
     }
     else if (address >= 0x4000 && address <= 0x5FFF) {
-        memory.MBC_register.MBC3.RAM_banking_or_RTC_register_select[address - 0x4000] = value;
-        memory.MBC_register.MBC3.Register_selected = value;
+        memory.MBC_register.MBC3.RAM_banking_or_RTC_register_select[address - 0x4000] = value& 0b01111111;
+        memory.MBC_register.MBC3.Register_selected = value& 0b01111111;
     }
     else if (address >= 0x6000 && address <= 0x7FFF && memory.MBC_register.MBC3.ram_bank_on_bool) {
         if (memory.MBC_register.MBC3.last_latched_val == 0 && value == 0x1) {
             memory.MBC_register.MBC3.is_latched = !memory.MBC_register.MBC3.is_latched;
-            memory.MBC_register.MBC3.RTC_Register = (memory.MBC_register.MBC3.is_latched)? memory.MBC_register.MBC3.RTC_Register | (0x01000000) : memory.MBC_register.MBC3.RTC_Register & (0x10111111);
+            memory.MBC_register.MBC3.RTC_Register = (memory.MBC_register.MBC3.is_latched)? memory.MBC_register.MBC3.RTC_Register | (0b01000000) : memory.MBC_register.MBC3.RTC_Register & (0b10111111);
         }
     }
     if (address >= 0xA000 && address <= 0xBFFF) {
@@ -1071,7 +1071,6 @@ void write_into_memory_8bit_DMA(uint16_t address, uint8_t variable) {
 
 void load_game_save_on_start() {
     char buffer[4096];
-    printf("teste\n");
     snprintf(buffer, 4096, "%s.cartram", cpu.game_file);
     FILE* cart_rom_file = fopen(buffer, "rb");
     switch (memory.MBC_type) {
@@ -1090,7 +1089,6 @@ void load_game_save_on_start() {
             for (int i = 0; i<4; i++) {
                 fread(memory.MBC_register.MBC3.cart_RAM[i], sizeof(uint8_t), 0x2000, cart_rom_file);
             }
-            printf("test2\n");
             uint16_t RTC[5];
             fread(RTC, sizeof(uint16_t), 5, cart_rom_file);
             memory.MBC_register.MBC3.RTC_Seconds = RTC[0];
@@ -1405,7 +1403,7 @@ void start_game(char* game_address) {
     memory.game_rom = malloc(sizeof(uint8_t) * memory.game_rom_lenght);
     fread(memory.game_rom, sizeof(uint8_t), memory.game_rom_lenght-1, fl);
     memory.MBC_type = memory.game_rom[0x0147];
-    printf("0x%04x\n",memory.MBC_type);
+    //printf("catrige MBC type: 0x%04x\n",memory.MBC_type);
     switch (memory.MBC_type) {
         case 1:
         case 2:
@@ -1430,7 +1428,6 @@ void start_game(char* game_address) {
             memory.MBC_register.MBC3.timer_enabled_access_cpu = true;
             memory.MBC_register.MBC3.rom_bank_curr = 1;
             break;
-
         case 0x19:
         case 0x1A:
         case 0x1B:
@@ -1969,10 +1966,10 @@ uint8_t check_operand_row_collum_6_CB_PREFIX(uint8_t opcode) {
         case 0x20: shift_register(&temp,'L',false); write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp); cpu.PC+=2; return 16;
         case 0x30: swap_nibbles(&temp); write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp); cpu.PC+=2; return 16;
 
-        case 0x40: bit_opcode(&temp, 0); write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp); cpu.PC+=2; return 12;
-        case 0x50: bit_opcode(&temp, 2); write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp); cpu.PC+=2; return 12;
-        case 0x60: bit_opcode(&temp, 4); write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp); cpu.PC+=2; return 12;
-        case 0x70: bit_opcode(&temp, 6); write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp); cpu.PC+=2; return 12;
+        case 0x40: bit_opcode(&temp, 0); cpu.PC+=2; return 12;
+        case 0x50: bit_opcode(&temp, 2); cpu.PC+=2; return 12;
+        case 0x60: bit_opcode(&temp, 4); cpu.PC+=2; return 12;
+        case 0x70: bit_opcode(&temp, 6); cpu.PC+=2; return 12;
 
         case 0x80: flip_bit_opcode(&temp, 0, false); write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp); cpu.PC+=2; return 16;
         case 0x90: flip_bit_opcode(&temp, 2, false); write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp); cpu.PC+=2; return 16;
@@ -2148,17 +2145,17 @@ uint8_t check_operand_row_collum_D_CB_PREFIX(uint8_t opcode) {
 }
 uint8_t check_operand_row_collum_E_CB_PREFIX(uint8_t opcode) {
     uint8_t temp = read_from_memory_8bit(extract_address(cpu.H, cpu.L));
-    write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp);
+    //write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp);
     switch (get_opcode_row(opcode)) {
         case 0x00: rotate_register(&temp, 'R', false); write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp); cpu.PC+=2; return 16;
         case 0x10: rotate_register(&temp, 'R', true); write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp); cpu.PC+=2; return 16;
         case 0x20: shift_register(&temp,'R',false); write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp); cpu.PC+=2; return 16;
         case 0x30: shift_register(&temp,'R',true); write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp); cpu.PC+=2; return 16;
 
-        case 0x40: bit_opcode(&temp, 1); write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp); cpu.PC+=2; return 12;
-        case 0x50: bit_opcode(&temp, 3); write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp); cpu.PC+=2; return 12;
-        case 0x60: bit_opcode(&temp, 5); write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp); cpu.PC+=2; return 12;
-        case 0x70: bit_opcode(&temp, 7); write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp); cpu.PC+=2; return 12;
+        case 0x40: bit_opcode(&temp, 1); cpu.PC+=2; return 12;
+        case 0x50: bit_opcode(&temp, 3); cpu.PC+=2; return 12;
+        case 0x60: bit_opcode(&temp, 5); cpu.PC+=2; return 12;
+        case 0x70: bit_opcode(&temp, 7); cpu.PC+=2; return 12;
 
         case 0x80: flip_bit_opcode(&temp, 1, false); write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp); cpu.PC+=2; return 16;
         case 0x90: flip_bit_opcode(&temp, 3, false); write_into_memory_8bit(extract_address(cpu.H, cpu.L),temp); cpu.PC+=2; return 16;
@@ -3271,7 +3268,7 @@ void ppu_cycles_Verify() {
                 SDL_Delay((Uint32)emulation_delay_left);
             if (first_run_auto_save) {
                 if (contador_emulation_delay_save > 1200) {
-                    printf("Auto save from cartram first run!!!...\n");
+                    printf("Cartram first Auto-Save executed!\nEvery ~120ms a new autosave will be executed...\n");
                     persist_save_game_on_exit();
                     contador_emulation_delay_save = 0;
                     first_run_auto_save = false;
