@@ -8,15 +8,15 @@ Este é meu primeiro projeto envolvendo emulação. A ideia surgiu depois de uma
 
 O C-GBoy implementa os principais subsistemas do Game Boy DMG, incluindo a CPU **Sharp SM83**, barramento e mapa de memória, interrupções, timers, DMA, PPU, Background, Window, sprites, joypad, persistência de saves e banking de ROM/RAM através de **MBC1 e MBC5**.
 
-Durante o desenvolvimento, limitei o uso de IA ao mínimo possível, porque a principal ideia deste projeto sempre foi estudar como o portátil funciona e implementar seus componentes por conta própria. O uso ficou restrito principalmente a:
+> [!WARNING]
+> Durante o desenvolvimento, limitei o uso de IA ao mínimo possível, porque a principal ideia deste projeto sempre foi estudar como o portátil funciona e implementar seus componentes por conta própria. O uso ficou restrito principalmente a:
+> * auxílio na interpretação de documentação;
+> * ajuda na investigação de bugs que me impediam de prosseguir por vários dias;
+> * desenvolvimento e revisão deste `README.md`;
+> * criação da ROM usada para exibir a logo do projeto.
 
-* auxílio na interpretação de documentação;
-* ajuda na investigação de bugs que me impediam de prosseguir por vários dias;
-* desenvolvimento e revisão deste `README.md`;
-* criação da ROM usada para exibir a logo do projeto.
-
+> [!NOTE]
 > **Estado do projeto:** em desenvolvimento.
->
 > O C-GBoy já executa jogos reais de Game Boy e possui CPU, memória, vídeo, entrada, timers, interrupções, DMA e suporte a cartuchos funcionais. Ainda existem detalhes de timing e comportamentos específicos do hardware a serem refinados, além de subsistemas que não fazem parte da implementação atual, como a APU.
 
 # Aviso sobre ROMs e Boot ROM
